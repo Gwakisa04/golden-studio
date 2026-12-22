@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invitation Editor</title>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Montserrat:wght@400;700&family=Playfair+Display:wght@400;700&family=Cormorant+Garamond:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4eef1;--pn:#fff;--ink:#2b1a24;--ln:#dccdd5;--ac:#6b2d4b}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1117;--pn:#2a1b24;--ink:#f3e9ee;--ln:#47303c;--ac:#d9b88f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px Montserrat,Arial,sans-serif}
+.app{display:flex;flex-wrap:wrap;gap:20px;padding:20px;align-items:flex-start;justify-content:center}
+.side{flex:1 1 300px;max-width:360px;background:var(--pn);border:1px solid var(--ln);border-radius:12px;padding:16px}
+h2{margin:0 0 6px;font-size:16px;color:var(--ac)} p{margin:4px 0 10px;font-size:12px;opacity:.75}
+label{display:block;font-size:12px;font-weight:700;margin:10px 0 3px}
+input,select,textarea{width:100%;padding:8px;border:1px solid var(--ln);border-radius:8px;background:transparent;color:var(--ink);font:inherit}
+input[type=color]{padding:2px;height:34px} input[type=range]{padding:0}
+button{padding:9px 12px;border:0;border-radius:8px;background:var(--ac);color:#fff;font:inherit;font-weight:700;cursor:pointer;margin:4px 4px 0 0}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--ln)} button.on{outline:2px solid var(--ac)}
+@media (prefers-color-scheme:dark){button:not(.alt){color:#1b1117}}
+.wrap{flex:2 1 400px;display:flex;justify-content:center}
+#stage{container-type:inline-size;position:relative;width:min(100%,520px);display:none;touch-action:none;user-select:none;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#cv{width:100%;display:block}
+.t{position:absolute;transform:translate(-50%,-50%);white-space:pre;text-align:center;line-height:1.2;cursor:move;padding:0 .3em}
+.t.sel{outline:1px dashed #fff;outline-offset:2px;mix-blend-mode:normal}
+.erase .t{pointer-events:none} .erase #stage{cursor:crosshair}
+.box{position:absolute;border:2px dashed #ff5a5a;background:#ff5a5a22;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="app">
+ <div class="side">
+  <h2>1. Upload invitation</h2>
+  <input type="file" id="file" accept="image/*">
+  <h2 style="margin-top:16px">2. Remove old words</h2>
+  <p>Click “Erase mode”, then drag a box over the words you want gone. Works best on plain or smooth backgrounds.</p>
+  <button id="mErase" class="alt">Erase mode</button><button id="mMove" class="alt on">Move/Edit mode</button><button id="undo" class="alt">Undo erase</button>
+  <h2 style="margin-top:16px">3. Add your text</h2>
+  <button id="add">+ Add text</button><button id="tpl" class="alt">Add wedding set</button>
+  <p id="hint"><b>After uploading:</b> click “Add wedding set” (or “+ Add text”), then click any text on the card to edit its words, font, size and colour here.</p>
+  <div id="ed" style="display:none">
+   <label>Text (Enter = new line)</label><textarea id="tx" rows="3"></textarea>
+   <label>Font</label>
+   <select id="ff"><option>Great Vibes</option><option>Montserrat</option><option>Playfair Display</option><option>Cormorant Garamond</option></select>
+   <label>Size</label><input type="range" id="sz" min="1.5" max="22" step=".1">
+   <label>Colour</label><input type="color" id="cl">
+   <label><input type="checkbox" id="bd" style="width:auto"> Bold</label>
+   <button id="del" class="alt">Delete this text</button>
+  </div>
+  <h2 style="margin-top:16px">4. Save</h2>
+  <button id="dl">Download PNG</button>
+ </div>
+ <div class="wrap"><div id="stage"><canvas id="cv"></canvas></div></div>
+</div>
+<script>
+const $=i=>document.getElementById(i),cv=$('cv'),ctx=cv.getContext('2d',{willReadFrequently:true}),stage=$('stage');
+let hist=[],items=[],cur=null,uid=0;
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();
+ im.onload=()=>{const s=Math.min(1,2000/im.naturalWidth);cv.width=im.naturalWidth*s;cv.height=im.naturalHeight*s;ctx.drawImage(im,0,0,cv.width,cv.height);hist=[];stage.style.display='block'};
+ im.src=URL.createObjectURL(f)};
+function mode(m){document.body.classList.toggle('erase',m==='erase');$('mErase').classList.toggle('on',m==='erase');$('mMove').classList.toggle('on',m!=='erase')}
+$('mErase').onclick=()=>mode('erase');$('mMove').onclick=()=>mode('move');
+$('undo').onclick=()=>{const h=hist.pop();if(h)ctx.putImageData(h,0,0)};
+// Fill a box by blending the colours found just outside its 4 edges (no AI, just interpolation)
+function fillBox(x,y,w,h){const W=cv.width,H=cv.height,B=3;x=Math.max(B,Math.round(x));y=Math.max(B,Math.round(y));
+ w=Math.min(Math.round(w),W-B-x);h=Math.min(Math.round(h),H-B-y);if(w<2||h<2)return;
+ hist.push(ctx.getImageData(0,0,W,H));
+ const im=ctx.getImageData(x-B,y-B,w+2*B,h+2*B),d=im.data,S=w+2*B;
+ const avg=(pts)=>{const a=[0,0,0];pts.forEach(p=>{for(let c=0;c<3;c++)a[c]+=d[p*4+c]});return a.map(v=>v/pts.length)};
+ const L=[],R=[],T=[],Bt=[];
+ for(let j=0;j<h;j++){const r=(j+B)*S;L.push(avg([r,r+1,r+2]));R.push(avg([r+w+B,r+w+B+1,r+w+B+2]))}
+ for(let i=0;i<w;i++){const c=i+B,e=(h+B)*S+c;T.push(avg([c,S+c,2*S+c]));Bt.push(avg([e,e+S,e+2*S]))}
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){const u=(i+.5)/w,v=(j+.5)/h,p=((j+B)*S+i+B)*4,n=(Math.random()-.5)*3;
+  for(let c=0;c<3;c++)d[p+c]=((L[j][c]*(1-u)+R[j][c]*u)+(T[i][c]*(1-v)+Bt[i][c]*v))/2+n}
+ ctx.putImageData(im,x-B,y-B)}
+let drag=null,bx=null;
+stage.addEventListener('pointerdown',e=>{if(!document.body.classList.contains('erase')||e.target.closest('.t'))return;
+ const r=stage.getBoundingClientRect();drag={x:e.clientX-r.left,y:e.clientY-r.top,r};bx=document.createElement('div');bx.className='box';stage.appendChild(bx);stage.setPointerCapture(e.pointerId)});
+stage.addEventListener('pointermove',e=>{if(!drag)return;const x=e.clientX-drag.r.left,y=e.clientY-drag.r.top;
+ Object.assign(bx.style,{left:Math.min(x,drag.x)+'px',top:Math.min(y,drag.y)+'px',width:Math.abs(x-drag.x)+'px',height:Math.abs(y-drag.y)+'px'})});
+stage.addEventListener('pointerup',e=>{if(!drag)return;const k=cv.width/drag.r.width,x=e.clientX-drag.r.left,y=e.clientY-drag.r.top;
+ fillBox(Math.min(x,drag.x)*k,Math.min(y,drag.y)*k,Math.abs(x-drag.x)*k,Math.abs(y-drag.y)*k);bx.remove();drag=null});
+// text layers
+function style(it){const el=it.el;el.textContent=it.text;Object.assign(el.style,{left:it.x+'%',top:it.y+'%',fontSize:it.size+'cqw',fontFamily:`"${it.font}",serif`,color:it.color,fontWeight:it.bold?700:400})}
+function addText(o){const it=Object.assign({id:++uid,text:'Your text',x:50,y:50,size:6,font:'Montserrat',color:'#e9d3b4',bold:false},o);
+ it.el=document.createElement('div');it.el.className='t';stage.appendChild(it.el);items.push(it);style(it);
+ it.el.addEventListener('pointerdown',e=>{if(document.body.classList.contains('erase'))return;select(it);e.preventDefault();
+  const r=stage.getBoundingClientRect(),mv=ev=>{it.x=Math.max(0,Math.min(100,(ev.clientX-r.left)/r.width*100));it.y=Math.max(0,Math.min(100,(ev.clientY-r.top)/r.height*100));style(it)},
+  up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
+ select(it);return it}
+function select(it){cur=it;items.forEach(i=>i.el.classList.toggle('sel',i===it));$('ed').style.display=it?'block':'none';$('hint').style.display=it?'none':'block';
+ if(it){$('tx').value=it.text;$('ff').value=it.font;$('sz').value=it.size;$('cl').value=it.color;$('bd').checked=it.bold}}
+$('add').onclick=()=>{if(stage.style.display!=='block')return alert('Upload an image first');addText({})};
+const up=(k,f)=>e=>{if(cur){cur[k]=f(e.target);style(cur)}};
+$('tx').oninput=up('text',t=>t.value);$('ff').onchange=up('font',t=>t.value);$('sz').oninput=up('size',t=>+t.value);$('cl').oninput=up('color',t=>t.value);$('bd').onchange=up('bold',t=>t.checked);
+$('del').onclick=()=>{if(!cur)return;cur.el.remove();items=items.filter(i=>i!==cur);select(null)};
+$('tpl').onclick=()=>{if(stage.style.display!=='block')return alert('Upload an image first');
+ [['Save the date',50,28,3,'Montserrat',1],['Bride Name',50,36,12,'Great Vibes'],['&',50,44,8,'Great Vibes'],['Groom Name',50,51,12,'Great Vibes'],
+  ['INVITE YOU TO THEIR\nHOLY MATRIMONY',50,59,2.6,'Montserrat',1],['30 SEPT 2024  |  10AM',50,67,4.5,'Montserrat',1],['@ Venue name, City, Country',50,73,2.6,'Montserrat',1],['RSVP:\n+000 000 000 000',50,80,3,'Montserrat',1]]
+ .forEach(a=>addText({text:a[0],x:a[1],y:a[2],size:a[3],font:a[4],bold:!!a[5]}))};
+// export
+$('dl').onclick=async()=>{await document.fonts.ready;const c=document.createElement('canvas');c.width=cv.width;c.height=cv.height;const g=c.getContext('2d');g.drawImage(cv,0,0);
+ items.forEach(it=>{const px=it.size/100*c.width,ls=it.text.split('\n');g.font=`${it.bold?700:400} ${px}px "${it.font}"`;g.fillStyle=it.color;g.textAlign='center';g.textBaseline='middle';
+  ls.forEach((l,i)=>g.fillText(l,it.x/100*c.width,it.y/100*c.height+(i-(ls.length-1)/2)*px*1.2))});
+ const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download='invitation.png';a.click()};
+</script>
+</body>
+</html>
